@@ -22,7 +22,7 @@ export function LandingHeader() {
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 lg:gap-8">
         {/* Zone 1: Iconic st. badge + Gigst. wordmark */}
         <Link to="/" className="whitespace-nowrap shrink-0 focus-visible:rounded-md">
-          <Wordmark size="md" />
+          <Wordmark size="md" tagline="skills deserve opportunities" />
         </Link>
 
         {/* Zone 2: Clean single-line links + Student/Brand pill */}

@@ -56,7 +56,7 @@ const STUDENT_NAV: NavItem[] = [
   { label: 'Quick Gigs', navLabel: 'Quick', shortLabel: 'Quick', to: '/student/quick-gigs', icon: Zap, desktopTop: true, mobile: true },
   { label: 'Squad', navLabel: 'Squads', shortLabel: 'Squad', to: '/student/squad', icon: Users, desktopTop: true },
   { label: 'My Work', navLabel: 'My Work', shortLabel: 'Work', to: '/student/work', icon: FolderKanban, desktopTop: true, mobile: true },
-  { label: 'AI Mentor', navLabel: 'Mentor', shortLabel: 'Mentor', to: '/student/mentor', icon: Sparkles, desktopTop: true },
+  { label: 'AI Mentor', navLabel: 'Mentor', shortLabel: 'Mentor', to: '/student/mentor', icon: Sparkles },
   { label: 'Reminders', navLabel: 'Reminders', shortLabel: 'Alerts', to: '/student/reminders', icon: Bell },
   { label: 'Earnings', navLabel: 'Earnings', shortLabel: 'Earnings', to: '/student/earnings', icon: Wallet },
   { label: 'Profile', navLabel: 'Profile', shortLabel: 'Profile', to: '/student/profile', icon: User, desktopTop: true, mobile: true },
@@ -256,8 +256,8 @@ export function AppShell({ expectedRole }: { expectedRole: UserRole }) {
               to={expectedRole === 'student' ? '/student/home' : '/provider/home'}
               className="inline-flex items-center focus-visible:rounded-md"
             >
-              <Wordmark size="md" className="hidden sm:inline-flex" />
-              <Wordmark size="sm" className="sm:hidden" />
+              <Wordmark size="md" tagline="skills deserve opportunities" className="hidden sm:inline-flex" />
+              <Wordmark size="sm" tagline="skills deserve opportunities" className="sm:hidden" />
             </Link>
           </div>
 
