@@ -73,6 +73,10 @@ function mapAuthError(err: unknown): string {
       return 'Google sign-in popup was closed before completing.';
     case 'auth/operation-not-allowed':
       return 'Email/Password sign-in is not enabled yet in Firebase Console → Authentication → Sign-in method.';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `This domain (${host}) is not authorized in Firebase yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     default:
