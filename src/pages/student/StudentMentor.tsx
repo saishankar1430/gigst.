@@ -85,8 +85,10 @@ export function StudentMentor() {
   const [sending, setSending] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-  const [aiHealth, setAiHealth] = useState<{ checked: boolean; aiConfigured: boolean }>({
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<{ text: string; mode: 'discovery' | 'coach' } | null>(null);
+  const [aiHealth, setAiHealth] = useState<{ checked: boolean; ok: boolean; aiConfigured: boolean }>({
     checked: false,
+    ok: true,
     aiConfigured: true,
   });
 
@@ -102,7 +104,7 @@ export function StudentMentor() {
   useEffect(() => {
     let active = true;
     checkMentorHealth().then((health) => {
-      if (active) setAiHealth({ checked: true, aiConfigured: health.aiConfigured });
+      if (active) setAiHealth({ checked: true, ok: health.ok, aiConfigured: health.aiConfigured });
     });
 
     if (!uid) {
@@ -158,6 +160,7 @@ export function StudentMentor() {
 
       const activeMode = overrideMode || mode;
       setErrorBanner(null);
+      setLastFailedPrompt(null);
       setInputText('');
 
       const userMsg: MentorMessage = {
@@ -216,6 +219,7 @@ export function StudentMentor() {
             ? err.message
             : 'Unable to reach the AI Mentor right now.';
         setErrorBanner(message);
+        setLastFailedPrompt({ text, mode: activeMode });
         // Keep user message visible so they can retry cleanly
       } finally {
         setSending(false);
@@ -421,14 +425,28 @@ export function StudentMentor() {
         </div>
       </div>
 
-      {/* Honest AI configuration alert if GEMINI_API_KEY is missing */}
+      {/* Honest AI configuration alert if GEMINI_API_KEY is missing or /api/health is unreachable */}
       {aiHealth.checked && !aiHealth.aiConfigured && (
         <div className="rounded-2xl bg-[#F5B441]/10 border border-[#F5B441]/30 px-4 py-3 flex items-start gap-3">
           <AlertCircle className="h-4 w-4 text-[#F5B441] shrink-0 mt-0.5" />
           <div className="text-xs text-[#F6F5F2] leading-relaxed">
-            <span className="font-semibold text-[#F5B441]">Live AI is not configured yet.</span>{' '}
-            Add <code className="font-mono">GEMINI_API_KEY</code> in Settings → Secrets to turn on
-            live Gemini responses. Your profile draft and beginner gig picks still work below.
+            <span className="font-semibold text-[#F5B441]">
+              {aiHealth.ok ? 'Live AI is not configured yet.' : 'AI backend route is unreachable.'}
+            </span>{' '}
+            {aiHealth.ok ? (
+              <>
+                Add <code className="font-mono">GEMINI_API_KEY</code> in AI Studio Settings → Secrets
+                (or Vercel Environment Variables) and redeploy to turn on live Gemini responses.
+              </>
+            ) : (
+              <>
+                Redeploy this site with the latest <code className="font-mono">/api</code> serverless
+                functions and <code className="font-mono">vercel.json</code>, and ensure{' '}
+                <code className="font-mono">GEMINI_API_KEY</code> is set in your host environment
+                variables.
+              </>
+            )}{' '}
+            Your profile draft and beginner gig picks still work below.
           </div>
         </div>
       )}
@@ -544,9 +562,21 @@ export function StudentMentor() {
             )}
 
             {errorBanner && (
-              <div className="rounded-xl bg-[#F04452]/10 border border-[#F04452]/30 px-3.5 py-2.5 flex items-start gap-2 text-xs text-[#F48A93]">
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{errorBanner}</span>
+              <div className="rounded-xl bg-[#F04452]/10 border border-[#F04452]/30 px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs text-[#F48A93]">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{errorBanner}</span>
+                </div>
+                {lastFailedPrompt && (
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => void sendMessage(lastFailedPrompt.text, lastFailedPrompt.mode)}
+                    className="shrink-0 px-2.5 py-1 rounded-lg bg-[#F04452]/20 hover:bg-[#F04452]/35 text-white font-semibold cursor-pointer transition-colors"
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             )}
 

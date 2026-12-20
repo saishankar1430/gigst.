@@ -354,29 +354,59 @@ export async function askMentorAPI(params: {
     isQuick: Boolean(g.isQuick),
   }));
 
-  const res = await fetch('/api/mentor', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      message: params.message,
-      mode: params.mode,
-      discoveryStage: params.discoveryStage,
-      skippedQuestions: params.skippedQuestions,
-      history: params.history.slice(-16).map((m) => ({ role: m.role, text: m.text })),
-      currentDraft: params.currentDraft,
-      studentContext,
-      gigs: gigsSummary,
-    }),
-  });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 28000);
+
+  let res: Response;
+  try {
+    res = await fetch('/api/mentor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: params.message,
+        mode: params.mode,
+        discoveryStage: params.discoveryStage,
+        skippedQuestions: params.skippedQuestions,
+        history: params.history.slice(-16).map((m) => ({ role: m.role, text: m.text })),
+        currentDraft: params.currentDraft,
+        studentContext,
+        gigs: gigsSummary,
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    window.clearTimeout(timeoutId);
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      const error = new Error('AI Mentor took too long to respond. Please try again.') as Error & { code?: string };
+      error.code = 'TIMEOUT';
+      throw error;
+    }
+    const error = new Error('Could not reach the AI Mentor server. Check your connection and try again.') as Error & { code?: string };
+    error.code = 'NETWORK_ERROR';
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
+    let fallbackMsg = 'AI Mentor could not respond right now. Please try again.';
+    if (res.status === 404 || res.status === 405) {
+      fallbackMsg =
+        'The /api/mentor backend route is not live on this deployment yet. Redeploy with the latest /api folder and vercel.json, and ensure GEMINI_API_KEY is set in your host environment variables.';
+    } else if (res.status === 504) {
+      fallbackMsg = 'AI Mentor timed out on the server. Please retry in a moment.';
+    } else if (res.status === 429) {
+      fallbackMsg = 'AI Mentor is briefly rate-limited. Please wait a few seconds and retry.';
+    } else if (res.status === 503) {
+      fallbackMsg =
+        'GEMINI_API_KEY is missing on the server. Add it in AI Studio Settings → Secrets or Vercel Environment Variables.';
+    }
+
     const errMsg =
-      typeof data.error === 'string' && data.error.trim()
-        ? data.error
-        : 'AI Mentor could not respond right now. Please try again.';
+      typeof data.error === 'string' && data.error.trim() ? data.error : fallbackMsg;
     const error = new Error(errMsg) as Error & { code?: string };
-    error.code = typeof data.code === 'string' ? data.code : 'REQUEST_FAILED';
+    error.code = typeof data.code === 'string' ? data.code : `HTTP_${res.status}`;
     throw error;
   }
 
