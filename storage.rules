@@ -1,0 +1,64 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif)');
+    }
+
+    function isAllowedAttachment() {
+      return isImage()
+        || request.resource.contentType in [
+          'application/pdf',
+          'application/zip',
+          'application/x-zip-compressed',
+          'text/plain',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        ];
+    }
+
+    // Student profile image — owner-only write, signed-in read, max 5 MB
+    match /profileImages/students/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == uid
+        && (request.resource == null || (isImage() && request.resource.size < 5 * 1024 * 1024));
+    }
+
+    // Provider profile/logo image — owner-only write, public read for gig browsing, max 5 MB
+    match /profileImages/providers/{uid}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && request.auth.uid == uid
+        && (request.resource == null || (isImage() && request.resource.size < 5 * 1024 * 1024));
+    }
+
+    // Gig cover images (optional) — owner provider only write, public read, max 5 MB
+    match /gigCovers/{providerUid}/{gigId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && request.auth.uid == providerUid
+        && (request.resource == null || (isImage() && request.resource.size < 5 * 1024 * 1024));
+    }
+
+    // Student portfolio images — owner-only write, signed-in read, max 5 MB
+    match /portfolioImages/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == uid
+        && (request.resource == null || (isImage() && request.resource.size < 5 * 1024 * 1024));
+    }
+
+    // Work submission attachments — student owner write, signed-in read, max 15 MB
+    match /submissions/{applicationId}/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == uid
+        && (request.resource == null || (isAllowedAttachment() && request.resource.size < 15 * 1024 * 1024));
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

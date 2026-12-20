@@ -1,0 +1,848 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalList(data, field, maxLen) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalMap(data, field) {
+      return !(field in data) || (data[field] is map);
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'onboardingCompleted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'onboardingCompleted', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['student', 'provider']
+        && data.onboardingCompleted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentProfile(data) {
+      return data.keys().hasAll(['uid', 'username', 'name', 'initials', 'onboardingCompleted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'username', 'name', 'initials', 'avatarUrl', 'avatarStoragePath',
+          'college', 'course', 'year', 'city', 'bio', 'onboardingCompleted',
+          'onboardingSkipped', 'interests', 'tools', 'skills', 'portfolioLinks',
+          'availability', 'completedGigsCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 32
+        && data.username.matches('^[a-z0-9_]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && isValidOptionalString(data, 'avatarUrl', 1024)
+        && isValidOptionalString(data, 'avatarStoragePath', 300)
+        && isValidOptionalString(data, 'college', 140)
+        && isValidOptionalString(data, 'course', 120)
+        && isValidOptionalString(data, 'year', 40)
+        && isValidOptionalString(data, 'city', 80)
+        && isValidOptionalString(data, 'bio', 600)
+        && data.onboardingCompleted is bool
+        && (!('onboardingSkipped' in data) || data.onboardingSkipped is bool)
+        && isValidOptionalList(data, 'interests', 20)
+        && isValidOptionalList(data, 'tools', 25)
+        && isValidOptionalList(data, 'skills', 30)
+        && isValidOptionalList(data, 'portfolioLinks', 20)
+        && isValidOptionalMap(data, 'availability')
+        && (!('completedGigsCount' in data) || (data.completedGigsCount is number && data.completedGigsCount >= 0 && data.completedGigsCount <= 10000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProviderProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'brandName', 'providerType', 'verified', 'verificationStatus', 'onboardingCompleted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'name', 'brandName', 'providerType', 'websiteUrl', 'description',
+          'avatarUrl', 'avatarStoragePath', 'initials', 'city', 'verified',
+          'verificationStatus', 'onboardingCompleted', 'responseTime',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120
+        && data.providerType in ['Brand', 'Startup', 'Small business', 'Individual', 'Content creator', 'Campus organisation']
+        && isValidOptionalString(data, 'websiteUrl', 500)
+        && isValidOptionalString(data, 'description', 1000)
+        && isValidOptionalString(data, 'avatarUrl', 1024)
+        && isValidOptionalString(data, 'avatarStoragePath', 300)
+        && isValidOptionalString(data, 'initials', 4)
+        && isValidOptionalString(data, 'city', 80)
+        && data.verified is bool
+        && data.verificationStatus in ['Unverified', 'Verified partner', 'Demo provider']
+        && data.onboardingCompleted is bool
+        && isValidOptionalString(data, 'responseTime', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGig(data) {
+      return data.keys().hasAll(['id', 'providerId', 'title', 'category', 'status', 'payment', 'deadlineDate', 'workMode', 'summary', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'providerId', 'providerBrandName', 'providerVerificationStatus',
+          'title', 'category', 'status', 'payment', 'deadlineDate', 'workMode',
+          'location', 'experienceLevel', 'beginnerFriendly', 'hiringType',
+          'studentsRequired', 'summary', 'description', 'deliverables',
+          'requiredSkills', 'submissionFormat', 'portfolioRequired',
+          'allowedRevisions', 'expectedReviewTime', 'revisionConditions',
+          'mediaUrl', 'mediaStoragePath', 'isQuick', 'squadAllowed',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.providerId)
+        && isValidOptionalString(data, 'providerBrandName', 120)
+        && (!('providerVerificationStatus' in data) || data.providerVerificationStatus in ['Unverified', 'Verified partner', 'Demo provider'])
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.category in ['Design', 'Video editing', 'Content writing', 'Development', 'Marketing', 'Photography', 'Research', 'Other']
+        && data.status in ['draft', 'published', 'closed', 'in_progress', 'completed', 'cancelled']
+        && data.payment is number && data.payment >= 50 && data.payment <= 500000
+        && data.deadlineDate is string && data.deadlineDate.size() <= 20
+        && data.workMode in ['Remote', 'Onsite', 'Hybrid']
+        && isValidOptionalString(data, 'location', 120)
+        && (!('experienceLevel' in data) || data.experienceLevel in ['No experience needed', 'Beginner friendly', 'Some experience'])
+        && (!('beginnerFriendly' in data) || data.beginnerFriendly is bool)
+        && (!('hiringType' in data) || data.hiringType in ['Individual', 'Team'])
+        && (!('studentsRequired' in data) || (data.studentsRequired is number && data.studentsRequired >= 1 && data.studentsRequired <= 20))
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 500
+        && isValidOptionalString(data, 'description', 4000)
+        && isValidOptionalList(data, 'deliverables', 20)
+        && isValidOptionalList(data, 'requiredSkills', 20)
+        && isValidOptionalString(data, 'submissionFormat', 200)
+        && (!('portfolioRequired' in data) || data.portfolioRequired is bool)
+        && (!('allowedRevisions' in data) || (data.allowedRevisions is number && data.allowedRevisions >= 0 && data.allowedRevisions <= 10))
+        && isValidOptionalString(data, 'expectedReviewTime', 80)
+        && isValidOptionalString(data, 'revisionConditions', 500)
+        && isValidOptionalString(data, 'mediaUrl', 1024)
+        && isValidOptionalString(data, 'mediaStoragePath', 300)
+        && (!('isQuick' in data) || data.isQuick is bool)
+        && (!('squadAllowed' in data) || data.squadAllowed is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll(['id', 'gigId', 'providerId', 'applicantUid', 'memberUids', 'isSquad', 'payment', 'status', 'intro', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'gigId', 'providerId', 'applicantUid', 'memberUids', 'isSquad',
+          'squadId', 'squadName', 'gigTitle', 'providerName', 'category',
+          'payment', 'deadlineLabel', 'status', 'shortlisted', 'intro',
+          'suitability', 'portfolioLink', 'selectedSkills', 'nextAction',
+          'statusNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.gigId)
+        && isValidId(data.providerId)
+        && isValidId(data.applicantUid)
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 4
+        && data.memberUids[0] is string
+        && data.isSquad is bool
+        && isValidOptionalString(data, 'squadId', 128)
+        && isValidOptionalString(data, 'squadName', 120)
+        && isValidOptionalString(data, 'gigTitle', 140)
+        && isValidOptionalString(data, 'providerName', 120)
+        && isValidOptionalString(data, 'category', 40)
+        && data.payment is number && data.payment >= 50 && data.payment <= 500000
+        && isValidOptionalString(data, 'deadlineLabel', 40)
+        && data.status in ['Applied', 'Shortlisted', 'Selected', 'In Progress', 'Submitted', 'Revision Requested', 'Approved', 'Paid', 'Rejected']
+        && (!('shortlisted' in data) || data.shortlisted is bool)
+        && data.intro is string && data.intro.size() <= 1500
+        && isValidOptionalString(data, 'suitability', 1000)
+        && isValidOptionalString(data, 'portfolioLink', 500)
+        && isValidOptionalList(data, 'selectedSkills', 20)
+        && isValidOptionalString(data, 'nextAction', 200)
+        && isValidOptionalString(data, 'statusNote', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSquad(data) {
+      return data.keys().hasAll(['id', 'name', 'creatorUid', 'memberUids', 'maxMembers', 'gigId', 'providerId', 'totalBudget', 'status', 'splitLocked', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'description', 'creatorUid', 'memberUids', 'maxMembers',
+          'gigId', 'gigTitle', 'providerId', 'totalBudget', 'deadlineLabel',
+          'status', 'splitLocked', 'applicationId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && isValidOptionalString(data, 'description', 400)
+        && isValidId(data.creatorUid)
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 4
+        && data.memberUids[0] is string
+        && data.maxMembers is number && data.maxMembers >= 2 && data.maxMembers <= 4
+        && isValidId(data.gigId)
+        && isValidOptionalString(data, 'gigTitle', 140)
+        && isValidId(data.providerId)
+        && data.totalBudget is number && data.totalBudget >= 50 && data.totalBudget <= 500000
+        && isValidOptionalString(data, 'deadlineLabel', 40)
+        && data.status in ['forming', 'pending_confirmation', 'ready_to_apply', 'applied', 'selected', 'in_progress', 'completed', 'rejected', 'cancelled']
+        && data.splitLocked is bool
+        && isValidOptionalString(data, 'applicationId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSquadInvitation(data) {
+      return data.keys().hasAll(['id', 'squadId', 'fromUid', 'toUid', 'proposedShare', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'squadId', 'squadName', 'gigId', 'gigTitle', 'fromUid', 'fromName',
+          'toUid', 'toName', 'proposedRole', 'proposedResponsibility', 'proposedShare',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.squadId)
+        && isValidOptionalString(data, 'squadName', 80)
+        && isValidOptionalString(data, 'gigId', 128)
+        && isValidOptionalString(data, 'gigTitle', 140)
+        && isValidId(data.fromUid)
+        && isValidOptionalString(data, 'fromName', 100)
+        && isValidId(data.toUid)
+        && isValidOptionalString(data, 'toName', 100)
+        && isValidOptionalString(data, 'proposedRole', 80)
+        && isValidOptionalString(data, 'proposedResponsibility', 300)
+        && data.proposedShare is number && data.proposedShare >= 0 && data.proposedShare <= 500000
+        && data.status in ['pending', 'accepted', 'rejected', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSquadMember(data) {
+      return data.keys().hasAll(['id', 'squadId', 'uid', 'providerId', 'roleTitle', 'responsibility', 'shareAmount', 'confirmed', 'submissionStatus', 'paymentStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'squadId', 'uid', 'providerId', 'name', 'initials', 'avatarUrl',
+          'roleTitle', 'responsibility', 'shareAmount', 'confirmed',
+          'submissionStatus', 'paymentStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.squadId)
+        && isValidId(data.uid)
+        && isValidId(data.providerId)
+        && isValidOptionalString(data, 'name', 100)
+        && isValidOptionalString(data, 'initials', 4)
+        && isValidOptionalString(data, 'avatarUrl', 1024)
+        && data.roleTitle is string && data.roleTitle.size() >= 1 && data.roleTitle.size() <= 80
+        && data.responsibility is string && data.responsibility.size() >= 1 && data.responsibility.size() <= 400
+        && data.shareAmount is number && data.shareAmount >= 0 && data.shareAmount <= 500000
+        && data.confirmed is bool
+        && data.submissionStatus in ['Not submitted', 'Submitted', 'Revision requested', 'Resubmitted', 'Approved']
+        && data.paymentStatus in ['On hold', 'Payable', 'Paid']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll(['id', 'applicationId', 'gigId', 'providerId', 'studentUid', 'title', 'version', 'reviewStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'applicationId', 'gigId', 'providerId', 'studentUid', 'squadId',
+          'title', 'version', 'linkUrl', 'attachmentUrl', 'attachmentPath',
+          'attachmentName', 'notes', 'reviewStatus', 'revisionNote',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.applicationId)
+        && isValidId(data.gigId)
+        && isValidId(data.providerId)
+        && isValidId(data.studentUid)
+        && isValidOptionalString(data, 'squadId', 128)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.version is number && data.version >= 1 && data.version <= 100
+        && isValidOptionalString(data, 'linkUrl', 1024)
+        && isValidOptionalString(data, 'attachmentUrl', 1024)
+        && isValidOptionalString(data, 'attachmentPath', 300)
+        && isValidOptionalString(data, 'attachmentName', 200)
+        && isValidOptionalString(data, 'notes', 1500)
+        && data.reviewStatus in ['Submitted', 'Revision requested', 'Resubmitted', 'Approved']
+        && isValidOptionalString(data, 'revisionNote', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['id', 'direction', 'applicationId', 'gigId', 'authorUid', 'targetUid', 'overall', 'comment', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'direction', 'applicationId', 'gigId', 'gigTitle', 'authorUid',
+          'authorName', 'targetUid', 'targetName', 'overall', 'comment', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.direction in ['provider_to_student', 'student_to_provider']
+        && isValidId(data.applicationId)
+        && isValidId(data.gigId)
+        && isValidOptionalString(data, 'gigTitle', 140)
+        && isValidId(data.authorUid)
+        && isValidOptionalString(data, 'authorName', 100)
+        && isValidId(data.targetUid)
+        && isValidOptionalString(data, 'targetName', 100)
+        && data.overall is number && data.overall >= 1 && data.overall <= 5
+        && data.comment is string && data.comment.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'recipientUid', 'title', 'detail', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'recipientUid', 'senderUid', 'title', 'detail', 'route', 'category', 'dedupKey', 'read', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.recipientUid)
+        && isValidOptionalString(data, 'senderUid', 128)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.detail is string && data.detail.size() <= 360
+        && isValidOptionalString(data, 'route', 160)
+        && isValidOptionalString(data, 'category', 40)
+        && isValidOptionalString(data, 'dedupKey', 100)
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMentorSession(data) {
+      return data.keys().hasAll(['uid', 'messages', 'draft', 'discoveryStage', 'progressPercent', 'skippedQuestions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'messages', 'draft', 'discoveryStage', 'progressPercent', 'skippedQuestions', 'recommendations', 'learningGuidance', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.messages is list && data.messages.size() <= 60
+        && data.draft is map
+        && data.discoveryStage in ['intro', 'interests', 'tools', 'tried', 'availability', 'goals', 'draft_ready']
+        && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
+        && data.skippedQuestions is list && data.skippedQuestions.size() <= 20
+        && isValidOptionalList(data, 'recommendations', 10)
+        && (!('learningGuidance' in data) || data.learningGuidance == null || data.learningGuidance is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReminderPreferences(data) {
+      return data.keys().hasAll(['uid', 'enabled', 'preferredTime', 'categories', 'paused', 'quietHoursStart', 'quietHoursEnd', 'frequency', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'enabled', 'preferredTime', 'categories', 'paused', 'quietHoursStart', 'quietHoursEnd', 'frequency', 'lastSimulatedCheckDate', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.enabled is bool
+        && data.preferredTime is string && data.preferredTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.categories is map
+        && data.paused is bool
+        && data.quietHoursStart is string && data.quietHoursStart.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.quietHoursEnd is string && data.quietHoursEnd.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.frequency in ['daily', 'weekdays', 'twice_weekly']
+        && isValidOptionalString(data, 'lastSimulatedCheckDate', 30)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEarning(data) {
+      return data.keys().hasAll(['id', 'studentUid', 'providerId', 'gigId', 'applicationId', 'amount', 'status', 'prototypeSimulated', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'studentUid', 'providerId', 'gigId', 'applicationId', 'squadId',
+          'gigTitle', 'providerName', 'amount', 'status', 'note',
+          'prototypeSimulated', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentUid)
+        && isValidId(data.providerId)
+        && isValidId(data.gigId)
+        && isValidId(data.applicationId)
+        && isValidOptionalString(data, 'squadId', 128)
+        && isValidOptionalString(data, 'gigTitle', 140)
+        && isValidOptionalString(data, 'providerName', 120)
+        && data.amount is number && data.amount >= 0 && data.amount <= 500000
+        && data.status in ['On hold', 'Payable', 'Paid']
+        && isValidOptionalString(data, 'note', 240)
+        && data.prototypeSimulated == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['id', 'gigId', 'reporterUid', 'reason', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'gigId', 'gigTitle', 'providerId', 'reporterUid', 'reason', 'details', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.gigId)
+        && isValidOptionalString(data, 'gigTitle', 140)
+        && isValidOptionalString(data, 'providerId', 128)
+        && isValidId(data.reporterUid)
+        && data.reason in ['Unpaid or fake gig', 'Application fee requested', 'Misleading scope', 'Harassment or unsafe request', 'Other']
+        && isValidOptionalString(data, 'details', 1000)
+        && data.status == 'open'
+        && data.createdAt is timestamp;
+    }
+
+    // ---- 1. Private User Accounts (PII isolated) ----
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserAccount(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'onboardingCompleted', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---- 2. Public Student Profiles (no private email/phone) ----
+    match /studentProfiles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidStudentProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && (!('completedGigsCount' in incoming()) || incoming().completedGigsCount == 0)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidStudentProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'name', 'initials', 'avatarUrl', 'avatarStoragePath',
+          'college', 'course', 'year', 'city', 'bio', 'onboardingCompleted',
+          'onboardingSkipped', 'interests', 'tools', 'skills', 'portfolioLinks',
+          'availability', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // ---- 3. Public Provider Profiles (no self-verification) ----
+    match /providerProfiles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidProviderProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().verified == false
+        && incoming().verificationStatus == 'Unverified'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidProviderProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().verified == existing().verified
+        && incoming().verificationStatus == existing().verificationStatus
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'brandName', 'providerType', 'websiteUrl', 'description',
+          'avatarUrl', 'avatarStoragePath', 'initials', 'city',
+          'onboardingCompleted', 'responseTime', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // ---- 4. Gigs (public read of published gigs, owner-only writes) ----
+    match /gigs/{gigId} {
+      allow get: if isValidId(gigId) && (
+        existing().status != 'draft' || (isSignedIn() && existing().providerId == request.auth.uid)
+      );
+      allow list: if existing().status != 'draft' || (isSignedIn() && existing().providerId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(gigId)
+        && isValidGig(incoming())
+        && incoming().id == gigId
+        && incoming().providerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(gigId)
+        && existing().providerId == request.auth.uid
+        && isValidGig(incoming())
+        && incoming().id == existing().id
+        && incoming().providerId == existing().providerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !(existing().status == 'completed' && incoming().status == 'cancelled')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'status', 'payment', 'deadlineDate', 'workMode',
+          'location', 'experienceLevel', 'beginnerFriendly', 'hiringType',
+          'studentsRequired', 'summary', 'description', 'deliverables',
+          'requiredSkills', 'submissionFormat', 'portfolioRequired',
+          'allowedRevisions', 'expectedReviewTime', 'revisionConditions',
+          'mediaUrl', 'mediaStoragePath', 'isQuick', 'squadAllowed',
+          'providerBrandName', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(gigId)
+        && existing().providerId == request.auth.uid
+        && existing().status == 'draft';
+    }
+
+    // ---- 5. Applications (students apply; only provider decides) ----
+    match /applications/{applicationId} {
+      allow get: if isSignedIn() && isValidId(applicationId) && (
+        request.auth.uid in existing().memberUids || existing().providerId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in existing().memberUids || existing().providerId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(applicationId)
+        && isValidApplication(incoming())
+        && incoming().id == applicationId
+        && incoming().applicantUid == request.auth.uid
+        && request.auth.uid in incoming().memberUids
+        && incoming().status == 'Applied'
+        && (!('shortlisted' in incoming()) || incoming().shortlisted == false)
+        && exists(/databases/$(database)/documents/gigs/$(incoming().gigId))
+        && incoming().providerId == get(/databases/$(database)/documents/gigs/$(incoming().gigId)).data.providerId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(applicationId)
+        && isValidApplication(incoming())
+        && incoming().id == existing().id
+        && incoming().gigId == existing().gigId
+        && incoming().providerId == existing().providerId
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().memberUids == existing().memberUids
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'Paid'
+        && existing().status != 'Rejected'
+        && (
+          // Tier 1: Provider decision & workflow transitions
+          (existing().providerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'shortlisted', 'nextAction', 'statusNote', 'updatedAt']))
+          ||
+          // Tier 2: Student may only advance Selected -> In Progress or submit work
+          (request.auth.uid in existing().memberUids
+            && existing().status in ['Selected', 'In Progress', 'Revision Requested', 'Submitted']
+            && incoming().status in ['In Progress', 'Submitted']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'nextAction', 'statusNote', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // ---- 6. Squads (student-created, authorized member/provider access) ----
+    match /squads/{squadId} {
+      allow get: if isSignedIn() && isValidId(squadId) && (
+        request.auth.uid in existing().memberUids || existing().providerId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in existing().memberUids || existing().providerId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(squadId)
+        && isValidSquad(incoming())
+        && incoming().id == squadId
+        && incoming().creatorUid == request.auth.uid
+        && request.auth.uid in incoming().memberUids
+        && incoming().memberUids.size() == 1
+        && incoming().splitLocked == false
+        && incoming().status == 'forming'
+        && exists(/databases/$(database)/documents/gigs/$(incoming().gigId))
+        && incoming().providerId == get(/databases/$(database)/documents/gigs/$(incoming().gigId)).data.providerId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(squadId)
+        && isValidSquad(incoming())
+        && incoming().id == existing().id
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().gigId == existing().gigId
+        && incoming().providerId == existing().providerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Squad creator or member updating pre-lock formation/application state
+          (request.auth.uid in existing().memberUids
+            && existing().splitLocked == false
+            && incoming().splitLocked == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'status', 'applicationId', 'updatedAt']))
+          ||
+          // Invited partner joining upon acceptance (adds own UID only)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'status', 'updatedAt'])
+            && existing().splitLocked == false
+            && request.auth.uid in incoming().memberUids
+            && !(request.auth.uid in existing().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && incoming().memberUids.size() <= existing().maxMembers)
+          ||
+          // Provider selecting/locking/rejecting/completing squad
+          (existing().providerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'splitLocked', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // ---- 7. Squad Invitations (explicit consent required) ----
+    match /squadInvitations/{invitationId} {
+      allow get: if isSignedIn() && isValidId(invitationId) && (
+        existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(invitationId)
+        && isValidSquadInvitation(incoming())
+        && incoming().id == invitationId
+        && incoming().fromUid == request.auth.uid
+        && incoming().toUid != request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/squads/$(incoming().squadId))
+        && request.auth.uid in get(/databases/$(database)/documents/squads/$(incoming().squadId)).data.memberUids
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(invitationId)
+        && isValidSquadInvitation(incoming())
+        && incoming().id == existing().id
+        && incoming().squadId == existing().squadId
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && (
+          // Sender can only cancel
+          (existing().fromUid == request.auth.uid
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          // Invited partner can explicitly accept or reject
+          (existing().toUid == request.auth.uid
+            && incoming().status in ['accepted', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // ---- 8. Squad Members (individual agreement, submission & payout state) ----
+    match /squadMembers/{memberDocId} {
+      allow get: if isSignedIn() && isValidId(memberDocId) && (
+        existing().uid == request.auth.uid
+        || existing().providerId == request.auth.uid
+        || request.auth.uid in get(/databases/$(database)/documents/squads/$(existing().squadId)).data.memberUids
+      );
+      allow list: if isSignedIn() && (
+        existing().uid == request.auth.uid || existing().providerId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(memberDocId)
+        && isValidSquadMember(incoming())
+        && incoming().id == memberDocId
+        && incoming().paymentStatus == 'On hold'
+        && incoming().submissionStatus == 'Not submitted'
+        && exists(/databases/$(database)/documents/squads/$(incoming().squadId))
+        && (
+          incoming().uid == request.auth.uid
+          || get(/databases/$(database)/documents/squads/$(incoming().squadId)).data.creatorUid == request.auth.uid
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(memberDocId)
+        && isValidSquadMember(incoming())
+        && incoming().id == existing().id
+        && incoming().squadId == existing().squadId
+        && incoming().uid == existing().uid
+        && incoming().providerId == existing().providerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Member updating own agreement before lock (resets nothing else)
+          (existing().uid == request.auth.uid
+            && get(/databases/$(database)/documents/squads/$(existing().squadId)).data.splitLocked == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['roleTitle', 'responsibility', 'shareAmount', 'confirmed', 'updatedAt']))
+          ||
+          // Creator proposing role/share changes before lock (forces re-confirmation)
+          (get(/databases/$(database)/documents/squads/$(existing().squadId)).data.creatorUid == request.auth.uid
+            && get(/databases/$(database)/documents/squads/$(existing().squadId)).data.splitLocked == false
+            && incoming().confirmed == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['roleTitle', 'responsibility', 'shareAmount', 'confirmed', 'updatedAt']))
+          ||
+          // Member marking own deliverable submitted/resubmitted (cannot change paymentStatus!)
+          (existing().uid == request.auth.uid
+            && incoming().submissionStatus in ['Submitted', 'Resubmitted']
+            && incoming().paymentStatus == existing().paymentStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['submissionStatus', 'updatedAt']))
+          ||
+          // Provider reviewing deliverable & updating individual paymentStatus
+          (existing().providerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['submissionStatus', 'paymentStatus', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // ---- 9. Submissions (versioned deliverables per student) ----
+    match /submissions/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) && (
+        existing().studentUid == request.auth.uid || existing().providerId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        existing().studentUid == request.auth.uid || existing().providerId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().id == submissionId
+        && incoming().studentUid == request.auth.uid
+        && incoming().reviewStatus in ['Submitted', 'Resubmitted']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().id == existing().id
+        && incoming().applicationId == existing().applicationId
+        && incoming().gigId == existing().gigId
+        && incoming().providerId == existing().providerId
+        && incoming().studentUid == existing().studentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Student resubmitting new version
+          (existing().studentUid == request.auth.uid
+            && incoming().reviewStatus in ['Submitted', 'Resubmitted']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'version', 'linkUrl', 'attachmentUrl', 'attachmentPath', 'attachmentName', 'notes', 'reviewStatus', 'updatedAt']))
+          ||
+          // Provider approving or requesting revision
+          (existing().providerId == request.auth.uid
+            && incoming().reviewStatus in ['Approved', 'Revision requested']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reviewStatus', 'revisionNote', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // ---- 10. Reviews (public to signed-in users, author-only create) ----
+    match /reviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().id == reviewId
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ---- 11. Notifications (recipient reads/marks read) ----
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && existing().recipientUid == request.auth.uid;
+      allow list: if isSignedIn() && existing().recipientUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(notificationId)
+        && existing().recipientUid == request.auth.uid
+        && isValidNotification(incoming())
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if false;
+    }
+
+    // ---- 12. Earnings (read-only for students; provider advances status) ----
+    match /earnings/{earningId} {
+      allow get: if isSignedIn() && isValidId(earningId) && (
+        existing().studentUid == request.auth.uid || existing().providerId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        existing().studentUid == request.auth.uid || existing().providerId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(earningId)
+        && isValidEarning(incoming())
+        && incoming().id == earningId
+        && incoming().providerId == request.auth.uid
+        && incoming().status in ['On hold', 'Payable']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(earningId)
+        && existing().providerId == request.auth.uid
+        && existing().status != 'Paid'
+        && isValidEarning(incoming())
+        && incoming().studentUid == existing().studentUid
+        && incoming().providerId == existing().providerId
+        && incoming().amount == existing().amount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---- 13. Trust & Safety Reports ----
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && existing().reporterUid == request.auth.uid;
+      allow list: if isSignedIn() && existing().reporterUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().id == reportId
+        && incoming().reporterUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ---- 14. AI Mentor Sessions (private per-student conversation & draft) ----
+    match /mentorSessions/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidMentorSession(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidMentorSession(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'messages', 'draft', 'discoveryStage', 'progressPercent',
+          'skippedQuestions', 'recommendations', 'learningGuidance', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // ---- 15. Reminder Preferences (private per-student smart engagement config) ----
+    match /reminderPreferences/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidReminderPreferences(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidReminderPreferences(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'preferredTime', 'categories', 'paused',
+          'quietHoursStart', 'quietHoursEnd', 'frequency',
+          'lastSimulatedCheckDate', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}
